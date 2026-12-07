@@ -11,6 +11,7 @@ import StudentsPage   from './pages/admin/StudentsPage'
 import TeachersPage   from './pages/admin/TeachersPage'
 import ReportsPage    from './pages/shared/ReportsPage'
 import ReportCardPage from './pages/shared/ReportCardPage'
+import ChecklistPage  from './pages/shared/ChecklistPage'
 import MyClassPage    from './pages/teacher/MyClassPage'
 import WeeklyPlanPage      from './pages/teacher/WeeklyPlanPage'
 import WeeklyPlanAdminPage from './pages/admin/WeeklyPlanAdminPage'
@@ -33,6 +34,7 @@ function AdminApp() {
     curriculum: <CurriculumPage />,
     students:   <StudentsPage />,
     teachers:   <TeachersPage />,
+    checklist:  <ChecklistPage role="admin" />,
     weeklyplan: <WeeklyPlanAdminPage />,
     reports:    <ReportsPage role="admin" />,
     reportcard: <ReportCardPage role="admin" />,
@@ -49,6 +51,7 @@ function TeacherApp() {
   const [screen, setScreen] = useState('myclass')
   const screenMap = {
     myclass:    <MyClassPage />,
+    checklist:  <ChecklistPage role="teacher" />,
     weeklyplan: <WeeklyPlanPage />,
     reports:    <ReportsPage role="teacher" />,
     reportcard: <ReportCardPage role="teacher" />,
