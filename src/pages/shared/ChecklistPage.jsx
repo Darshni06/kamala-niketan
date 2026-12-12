@@ -11,7 +11,7 @@ import {
   getCurriculumForGrade,
   getObservationsByStudent,
 } from '../../supabase/services'
-import { PageHeader, Spinner, GradeBadge, EmptyState } from '../../components/UI'
+import { Spinner, GradeBadge, EmptyState } from '../../components/UI'
 import { LEVEL_COLORS, LEVEL_FULL, GRADES, TEAL } from '../../utils/theme'
 
 // ─── Constants and small helpers ──────────────────────────────────────────────
@@ -82,6 +82,26 @@ async function fetchProgress({ grade, classId }) {
   return rows
 }
 
+// Pinned-header geometry. The pinned rows stack under each other, so their
+// heights are fixed numbers that the `top` offsets are built from.
+// Student names are shown short (first name + initial) so the header stays
+// small and more of the screen is left for the grid; the tooltip has the full name.
+const shortName = (n = '') => {
+  const parts = n.trim().split(/\s+/)
+  if (parts.length < 2) return n
+  return parts[0].replace(/\.$/, '') + ' ' + parts.slice(1).map(w => w[0]).join('').toUpperCase()
+}
+const HEAD_H = 120   // student-name header row
+const CAT_H  = 34    // pinned 'Subject › Category' row
+
+const CK_CSS = `
+.ck-fullscreen { position: fixed; inset: 0; z-index: 200; background: #EEF6F5; padding: 14px 18px;
+  display: flex; flex-direction: column; overflow: auto; }
+.ck-table tr.ck-row:hover > td { background: #EAF7F5 !important; }
+.ck-table tr.ck-row:hover > td.ck-first { background: #D9F0ED !important; }
+.ck-scroll { scrollbar-width: thin; }
+`
+
 // ─── Small presentational pieces ──────────────────────────────────────────────
 function LevelBox({ level, size = 22 }) {
   return (
@@ -95,14 +115,14 @@ function LevelBox({ level, size = 22 }) {
 }
 
 function CellBox({ rec }) {
-  if (!rec) return <div style={{ width: 26, height: 22 }} />
+  if (!rec) return <div style={{ width: 30, height: 26 }} />
   const last = lastDateOf(rec.dates)
   const tip = `${LEVEL_FULL[rec.level] || rec.level} · ${rec.term} · practised ${rec.count}x${last ? ' · last ' + fmtDate(last) : ''}`
   return (
     <div title={tip} style={{
-      width: 26, height: 22, borderRadius: 5, margin: '0 auto',
+      width: 30, height: 26, borderRadius: 6, margin: '0 auto',
       background: LEVEL_COLORS[rec.level] || '#A0AEC0', color: 'white',
-      fontSize: 11, fontWeight: 800,
+      fontSize: 12, fontWeight: 800,
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>{rec.level}</div>
   )
@@ -144,6 +164,8 @@ export default function ChecklistPage({ role }) {
   const [sortBy,      setSortBy]      = useState('name')
   const [hideEmpty,   setHideEmpty]   = useState(false)
   const [collapsed,   setCollapsed]   = useState(new Set())
+  const [fullscreen,  setFullscreen]  = useState(false)
+  const [showFilters, setShowFilters] = useState(true)
 
   const [curriculum,  setCurriculum]  = useState([])
   const [progress,    setProgress]    = useState([])
@@ -153,6 +175,21 @@ export default function ChecklistPage({ role }) {
   const [error,       setError]       = useState('')
 
   const [detail,       setDetail]       = useState(null) // {type, ...}
+
+  // Full screen: Esc closes the side panel first, then full screen; page scroll is locked while it is on
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return
+      if (detail) setDetail(null)
+      else if (fullscreen) setFullscreen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [detail, fullscreen])
+  useEffect(() => {
+    document.body.style.overflow = fullscreen ? 'hidden' : ''
+    return () => { document.body.style.overflow = '' }
+  }, [fullscreen])
   const [notes,        setNotes]        = useState([])
   const [notesLoading, setNotesLoading] = useState(false)
 
@@ -394,9 +431,12 @@ export default function ChecklistPage({ role }) {
   }
 
   // ── Matrix: students as columns ─────────────────────────────────────────────
+  // Pinned while scrolling: the student header row, the subject row and the
+  // category row. They stack (header, then subject, then category), so the
+  // section you are in is always visible; the activity names stay pinned left.
   const thSticky = { position: 'sticky', background: '#F7FAFC', borderBottom: '1px solid #E2E8F0' }
   const cornerStyle = {
-    ...thSticky, top: 0, left: 0, zIndex: 6, minWidth: 260, textAlign: 'left',
+    ...thSticky, top: 0, left: 0, zIndex: 8, minWidth: 260, height: HEAD_H, textAlign: 'left', verticalAlign: 'bottom',
     padding: '8px 12px', fontSize: 11, color: '#718096', textTransform: 'uppercase', letterSpacing: .8,
     borderRight: '1px solid #E2E8F0',
   }
@@ -404,8 +444,9 @@ export default function ChecklistPage({ role }) {
   const renderColsMatrix = () => {
     const span = visibleStudents.length + 1
     const showSubj = subjectFilter === 'All'
+    const catTop = HEAD_H
     return (
-      <table style={{ borderCollapse: 'separate', borderSpacing: 0, fontSize: 12 }}>
+      <table className="ck-table" style={{ borderCollapse: 'separate', borderSpacing: 0, fontSize: 12, width: '100%' }}>
         <thead>
           <tr>
             <th style={cornerStyle}>Activity</th>
@@ -413,14 +454,14 @@ export default function ChecklistPage({ role }) {
               <th key={s.id}
                 onClick={() => setDetail({ type: 'student', id: s.id })}
                 title={`${s.name}${classOf(s) ? ' · ' + classOf(s) : ''}`}
-                style={{ ...thSticky, top: 0, zIndex: 3, width: 32, minWidth: 32, padding: '8px 2px', cursor: 'pointer', verticalAlign: 'bottom' }}>
+                style={{ ...thSticky, top: 0, zIndex: 7, width: 40, minWidth: 40, height: HEAD_H, padding: '8px 2px', cursor: 'pointer', verticalAlign: 'bottom' }}>
                 <div style={{
-                  writingMode: 'vertical-rl', transform: 'rotate(180deg)', height: 130,
+                  writingMode: 'vertical-rl', transform: 'rotate(180deg)', height: 92,
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  fontSize: 11, fontWeight: 600, color: '#2D3748', margin: '0 auto',
-                }}>{s.name}</div>
+                  fontSize: 12, fontWeight: 600, color: '#2D3748', margin: '0 auto',
+                }}>{shortName(s.name)}</div>
                 {role === 'admin' && classFilter === 'All' && (
-                  <div style={{ fontSize: 9, color: '#A0AEC0', marginTop: 4 }}>{classOf(s)}</div>
+                  <div style={{ fontSize: 9, color: '#A0AEC0', marginTop: 2 }}>{classOf(s)}</div>
                 )}
               </th>
             ))}
@@ -431,7 +472,7 @@ export default function ChecklistPage({ role }) {
             <Fragment key={sub.id}>
               {showSubj && (
                 <tr>
-                  <td colSpan={span} style={{ padding: 0, background: 'rgba(59,191,178,.14)', borderBottom: '1px solid #E2E8F0' }}>
+                  <td colSpan={span} style={{ padding: 0, background: '#E3F5F3', borderBottom: '1px solid #CDE9E6' }}>
                     <div style={{ position: 'sticky', left: 0, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 12px' }}>
                       <span onClick={() => toggleCollapse('sub:' + sub.id)} style={{ cursor: 'pointer', color: TEAL, width: 14 }}>
                         {collapsed.has('sub:' + sub.id) ? '▸' : '▾'}
@@ -448,13 +489,26 @@ export default function ChecklistPage({ role }) {
               {!collapsed.has('sub:' + sub.id) && sub.categories.map(cat => (
                 <Fragment key={cat.id}>
                   <tr>
-                    <td colSpan={span} style={{ padding: 0, background: '#F7FAFC', borderBottom: '1px solid #EDF2F7' }}>
+                    <td colSpan={span} style={{
+                      position: 'sticky', top: catTop, zIndex: 5, height: CAT_H, padding: 0,
+                      background: '#EAF4F3', borderBottom: '1px solid #CDE0DE', borderTop: '1px solid #CDE0DE',
+                    }}>
                       <div style={{ position: 'sticky', left: 0, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 12px' }}>
-                        <span onClick={() => toggleCollapse('cat:' + cat.id)} style={{ cursor: 'pointer', color: '#A0AEC0', width: 14 }}>
+                        <span onClick={() => toggleCollapse('cat:' + cat.id)} style={{ cursor: 'pointer', color: '#718096', width: 14 }}>
                           {collapsed.has('cat:' + cat.id) ? '▸' : '▾'}
                         </span>
+                        {showSubj && (
+                          <>
+                            <span onClick={() => setDetail({ type: 'group', subjectId: sub.id, label: sub.name })}
+                              style={{ cursor: 'pointer', fontWeight: 700, fontSize: 12, color: '#2a7a74' }}
+                              title="Click for subject breakdown">
+                              {sub.name}
+                            </span>
+                            <span style={{ color: '#A0AEC0' }}>›</span>
+                          </>
+                        )}
                         <span onClick={() => setDetail({ type: 'group', subjectId: sub.id, categoryId: cat.id, label: `${sub.name} › ${cat.name}` })}
-                          style={{ cursor: 'pointer', fontWeight: 600, fontSize: 12, color: '#4A5568' }}
+                          style={{ cursor: 'pointer', fontWeight: 700, fontSize: 12.5, color: '#2D3748' }}
                           title="Click for category breakdown">
                           {cat.name}
                         </span>
@@ -465,25 +519,26 @@ export default function ChecklistPage({ role }) {
                     <Fragment key={sk.id}>
                       <tr>
                         <td colSpan={span} style={{ padding: 0, borderBottom: '1px solid #F7FAFC' }}>
-                          <div style={{ position: 'sticky', left: 0, display: 'inline-block', padding: '5px 12px 3px 34px', fontSize: 11, fontWeight: 700, color: '#2a7a74' }}>
+                          <div style={{ position: 'sticky', left: 0, display: 'inline-block', padding: '6px 12px 3px 34px', fontSize: 11, fontWeight: 700, color: '#2a7a74' }}>
                             🎯 {sk.name}
                           </div>
                         </td>
                       </tr>
                       {sk.activities.map(a => (
-                        <tr key={a.id}>
+                        <tr key={a.id} className="ck-row">
                           <td
+                            className="ck-first"
                             onClick={() => setDetail({ type: 'activity', id: a.id })}
                             title="Click to see every student on this activity"
                             style={{
                               position: 'sticky', left: 0, zIndex: 2, background: 'white', cursor: 'pointer',
-                              padding: '5px 12px 5px 44px', minWidth: 260, maxWidth: 320, color: '#2D3748',
+                              padding: '6px 12px 6px 44px', minWidth: 260, maxWidth: 320, color: '#2D3748', fontSize: 12.5,
                               borderBottom: '1px solid #F1F5F9', borderRight: '1px solid #E2E8F0',
                             }}>
                             {a.name}
                           </td>
                           {visibleStudents.map(s => (
-                            <td key={s.id} style={{ padding: 2, textAlign: 'center', borderBottom: '1px solid #F1F5F9' }}>
+                            <td key={s.id} style={{ padding: 3, textAlign: 'center', borderBottom: '1px solid #F1F5F9' }}>
                               <CellBox rec={getCell(s.id, a.id)} />
                             </td>
                           ))}
@@ -501,42 +556,49 @@ export default function ChecklistPage({ role }) {
   }
 
   // ── Matrix: students as rows ────────────────────────────────────────────────
+  // Subject / category / activity names are pinned along the top, and each
+  // group label also slides along so it stays readable while scrolling sideways.
   const renderRowsMatrix = () => {
     const showSubj = subjectFilter === 'All'
     const rowsInHead = showSubj ? 3 : 2
-    const topFor = (i) => i * 30
+    const GROUP_H = 28
+    const topFor = (i) => i * GROUP_H
+    const STUDENT_COL = 210
     const groupTh = (key, label, colSpan, top, onClick, bg) => (
       <th key={key} colSpan={colSpan} onClick={onClick} title={label}
         style={{
-          ...thSticky, top, zIndex: 4, height: 30, background: bg, cursor: 'pointer',
-          padding: '0 8px', fontSize: 11, fontWeight: 700, color: '#2D3748',
-          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-          borderRight: '1px solid #E2E8F0', maxWidth: 40 * colSpan,
-        }}>{label}</th>
+          ...thSticky, top, zIndex: 6, height: GROUP_H, background: bg, cursor: 'pointer',
+          padding: 0, borderRight: '1px solid #E2E8F0', overflow: 'clip',
+        }}>
+        <div style={{
+          position: 'sticky', left: STUDENT_COL + 6, display: 'inline-block', padding: '0 10px',
+          lineHeight: GROUP_H + 'px', fontSize: 11, fontWeight: 700, color: '#2D3748', whiteSpace: 'nowrap',
+        }}>{label}</div>
+      </th>
     )
     const countActs = (nodes) => nodes.reduce((n, x) => n + x.skills.reduce((m, sk) => m + sk.activities.length, 0), 0)
 
     return (
-      <table style={{ borderCollapse: 'separate', borderSpacing: 0, fontSize: 12 }}>
+      <table className="ck-table" style={{ borderCollapse: 'separate', borderSpacing: 0, fontSize: 12, width: '100%' }}>
         <thead>
           <tr>
-            <th rowSpan={rowsInHead} style={{ ...cornerStyle, minWidth: 200 }}>Student</th>
+            <th rowSpan={rowsInHead} style={{ ...cornerStyle, minWidth: STUDENT_COL, height: 'auto' }}>Student</th>
             {showSubj
               ? visibleTree.map(sub => groupTh(
                   'sub' + sub.id, sub.name, countActs(sub.categories), topFor(0),
                   () => setDetail({ type: 'group', subjectId: sub.id, label: sub.name }),
-                  'rgba(59,191,178,.16)'))
+                  '#E3F5F3'))
               : visibleTree.flatMap(sub => sub.categories.map(cat => groupTh(
                   'cat' + cat.id, cat.name, countActs([cat]), topFor(0),
                   () => setDetail({ type: 'group', subjectId: sub.id, categoryId: cat.id, label: `${sub.name} › ${cat.name}` }),
-                  '#EDF2F7')))}
+                  '#F1F5F9')))}
           </tr>
           {showSubj && (
             <tr>
               {visibleTree.flatMap(sub => sub.categories.map(cat => groupTh(
                 'cat' + cat.id, cat.name, countActs([cat]), topFor(1),
                 () => setDetail({ type: 'group', subjectId: sub.id, categoryId: cat.id, label: `${sub.name} › ${cat.name}` }),
-                '#EDF2F7')))}
+                '#F1F5F9')))}
             </tr>
           )}
           <tr>
@@ -544,11 +606,11 @@ export default function ChecklistPage({ role }) {
               <th key={a.id}
                 onClick={() => setDetail({ type: 'activity', id: a.id })}
                 title={`${a.skill} › ${a.name}`}
-                style={{ ...thSticky, top: topFor(rowsInHead - 1), zIndex: 3, width: 32, minWidth: 32, padding: '8px 2px', cursor: 'pointer', verticalAlign: 'bottom' }}>
+                style={{ ...thSticky, top: topFor(rowsInHead - 1), zIndex: 5, width: 40, minWidth: 40, padding: '8px 2px', cursor: 'pointer', verticalAlign: 'bottom' }}>
                 <div style={{
-                  writingMode: 'vertical-rl', transform: 'rotate(180deg)', height: 150,
+                  writingMode: 'vertical-rl', transform: 'rotate(180deg)', height: 130,
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  fontSize: 11, color: '#2D3748', margin: '0 auto',
+                  fontSize: 12, color: '#2D3748', margin: '0 auto',
                 }}>{a.name}</div>
               </th>
             ))}
@@ -556,13 +618,14 @@ export default function ChecklistPage({ role }) {
         </thead>
         <tbody>
           {visibleStudents.map(s => (
-            <tr key={s.id}>
+            <tr key={s.id} className="ck-row">
               <td
+                className="ck-first"
                 onClick={() => setDetail({ type: 'student', id: s.id })}
                 title="Click for this student's full record"
                 style={{
                   position: 'sticky', left: 0, zIndex: 2, background: 'white', cursor: 'pointer',
-                  padding: '5px 12px', minWidth: 200, color: '#2D3748', fontWeight: 500,
+                  padding: '6px 12px', minWidth: STUDENT_COL, color: '#2D3748', fontWeight: 500, fontSize: 12.5,
                   borderBottom: '1px solid #F1F5F9', borderRight: '1px solid #E2E8F0',
                 }}>
                 {s.name}
@@ -571,7 +634,7 @@ export default function ChecklistPage({ role }) {
                 )}
               </td>
               {visibleActs.map(a => (
-                <td key={a.id} style={{ padding: 2, textAlign: 'center', borderBottom: '1px solid #F1F5F9' }}>
+                <td key={a.id} style={{ padding: 3, textAlign: 'center', borderBottom: '1px solid #F1F5F9' }}>
                   <CellBox rec={getCell(s.id, a.id)} />
                 </td>
               ))}
@@ -800,20 +863,29 @@ export default function ChecklistPage({ role }) {
     ? `${myClass || ''} · ${visibleStudents.length} ${grade || ''} students`
     : `${visibleStudents.length} ${grade || ''} students${classFilter !== 'All' ? ' in ' + classFilter : ' across all classes'}`
 
-  return (
-    <div>
-      <PageHeader
-        role={role}
-        title="Class Checklist"
-        subtitle={subtitle}
-        action={
-          <button className="btn-primary" onClick={exportExcel} disabled={busy || loadingBase}>
-            📥 Download Excel
-          </button>
-        }
-      />
+  const toggleFullscreen = () => {
+    if (!fullscreen) setShowFilters(false)
+    setFullscreen(!fullscreen)
+  }
+  const wrapStyle = fullscreen
+    ? undefined
+    : { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 64px)', minHeight: 620 }
 
-      {error && <div className="error-box" style={{ marginBottom: 14 }}>{error}</div>}
+  return (
+    <div className={fullscreen ? 'ck-fullscreen' : ''} style={wrapStyle}>
+      <style>{CK_CSS}</style>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 10, flexWrap: 'wrap', flexShrink: 0 }}>
+        <div>
+          {!fullscreen && <div className="screen-label" style={{ marginBottom: 2 }}>{role === 'admin' ? 'Admin View' : 'Teacher View'}</div>}
+          <div style={{ fontFamily: 'Playfair Display', fontSize: 22, fontWeight: 700, color: '#2D3748', lineHeight: 1.2 }}>Class Checklist</div>
+        </div>
+        <div style={{ fontSize: 13, color: '#718096' }}>{subtitle}</div>
+        <button className="btn-primary" style={{ marginLeft: 'auto' }} onClick={exportExcel} disabled={busy || loadingBase}>
+          📥 Download Excel
+        </button>
+      </div>
+
+      {error && <div className="error-box" style={{ marginBottom: 10, flexShrink: 0 }}>{error}</div>}
 
       {loadingBase ? <Spinner center /> : students.length === 0 ? (
         <EmptyState icon="🎓" message={role === 'teacher'
@@ -821,97 +893,98 @@ export default function ChecklistPage({ role }) {
           : 'No students added yet.'} />
       ) : (
         <>
-          {/* Grade tabs */}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 14, background: 'rgba(255,255,255,.5)', padding: 4, borderRadius: 12, width: 'fit-content' }}>
-            {GRADES.map(g => {
-              const n = students.filter(s => s.grade === g).length
-              return (
-                <div key={g} className={`tab ${grade === g ? 'active' : ''}`}
-                  onClick={() => n && setGrade(g)} style={{ opacity: n ? 1 : .4, cursor: n ? 'pointer' : 'not-allowed' }}>
-                  {g} <span style={{ fontSize: 11, opacity: .8 }}>({n})</span>
-                </div>
-              )
-            })}
+          {/* Toolbar: grade · layout · view buttons */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10, flexWrap: 'wrap', flexShrink: 0 }}>
+            <div style={{ display: 'flex', gap: 6, background: 'rgba(255,255,255,.5)', padding: 3, borderRadius: 12, width: 'fit-content' }}>
+              {GRADES.map(g => {
+                const n = students.filter(s => s.grade === g).length
+                return (
+                  <div key={g} className={`tab ${grade === g ? 'active' : ''}`}
+                    onClick={() => n && setGrade(g)} style={{ opacity: n ? 1 : .4, cursor: n ? 'pointer' : 'not-allowed', padding: '7px 14px' }}>
+                    {g} <span style={{ fontSize: 11, opacity: .8 }}>({n})</span>
+                  </div>
+                )
+              })}
+            </div>
+            <div style={{ display: 'flex', gap: 4, background: 'rgba(255,255,255,.6)', padding: 3, borderRadius: 10 }}>
+              <div className={`tab ${orientation === 'cols' ? 'active' : ''}`} style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => setOrientation('cols')}>Students across</div>
+              <div className={`tab ${orientation === 'rows' ? 'active' : ''}`} style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => setOrientation('rows')}>Students down</div>
+            </div>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+              <button className="btn-ghost" style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={() => setShowFilters(v => !v)}>
+                {showFilters ? '▲ Hide filters' : '▼ Filters'}
+              </button>
+              <button className="btn-ghost" style={{ padding: '6px 12px', fontSize: 12 }}
+                onClick={toggleFullscreen}>
+                {fullscreen ? '✕ Exit full screen' : '⛶ Full screen'}
+              </button>
+            </div>
           </div>
 
-          {/* Filters */}
-          <div className="glass" style={{ borderRadius: 14, padding: 14, marginBottom: 14 }}>
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-              {role === 'admin' && (
+          {/* Filters — one compact row */}
+          {showFilters && (
+            <div className="glass" style={{ borderRadius: 14, padding: '10px 14px', marginBottom: 10, flexShrink: 0 }}>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                {role === 'admin' && (
+                  <div>
+                    <label className="form-label">Class</label>
+                    <select className="form-select" style={{ width: 'auto', minWidth: 110 }}
+                      value={classFilter} onChange={e => setClassFilter(e.target.value)}>
+                      <option value="All">All classes</option>
+                      {classOptions.map(c => <option key={c}>{c}</option>)}
+                    </select>
+                  </div>
+                )}
                 <div>
-                  <label className="form-label">Class</label>
-                  <select className="form-select" style={{ width: 'auto', minWidth: 110 }}
-                    value={classFilter} onChange={e => setClassFilter(e.target.value)}>
-                    <option value="All">All classes</option>
-                    {classOptions.map(c => <option key={c}>{c}</option>)}
+                  <label className="form-label">Subject</label>
+                  <select className="form-select" style={{ width: 'auto', minWidth: 150 }}
+                    value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}>
+                    <option value="All">All subjects</option>
+                    {curriculum.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </div>
-              )}
-              <div>
-                <label className="form-label">Subject</label>
-                <select className="form-select" style={{ width: 'auto', minWidth: 160 }}
-                  value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}>
-                  <option value="All">All subjects</option>
-                  {curriculum.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="form-label">Term</label>
-                <select className="form-select" style={{ width: 'auto', minWidth: 110 }}
-                  value={term} onChange={e => setTerm(e.target.value)}>
-                  {TERMS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="form-label">Order students by</label>
-                <select className="form-select" style={{ width: 'auto', minWidth: 170 }}
-                  value={sortBy} onChange={e => setSortBy(e.target.value)}>
-                  <option value="name">Name (A to Z)</option>
-                  {role === 'admin' && <option value="class">Class, then name</option>}
-                  <option value="attention">Needs attention first</option>
-                  <option value="best">Most progressed first</option>
-                </select>
-              </div>
-              <div style={{ minWidth: 170 }}>
-                <label className="form-label">Find student</label>
-                <input className="form-input" placeholder="Type a name..." value={search}
-                  onChange={e => setSearch(e.target.value)} />
-              </div>
-              <div>
-                <label className="form-label">Layout</label>
-                <div style={{ display: 'flex', gap: 4, background: 'rgba(255,255,255,.6)', padding: 3, borderRadius: 10 }}>
-                  <div className={`tab ${orientation === 'cols' ? 'active' : ''}`} style={{ padding: '6px 12px', fontSize: 12 }}
-                    onClick={() => setOrientation('cols')}>Students across</div>
-                  <div className={`tab ${orientation === 'rows' ? 'active' : ''}`} style={{ padding: '6px 12px', fontSize: 12 }}
-                    onClick={() => setOrientation('rows')}>Students down</div>
+                <div>
+                  <label className="form-label">Term</label>
+                  <select className="form-select" style={{ width: 'auto', minWidth: 100 }}
+                    value={term} onChange={e => setTerm(e.target.value)}>
+                    {TERMS.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+                  </select>
                 </div>
+                <div>
+                  <label className="form-label">Order students by</label>
+                  <select className="form-select" style={{ width: 'auto', minWidth: 160 }}
+                    value={sortBy} onChange={e => setSortBy(e.target.value)}>
+                    <option value="name">Name (A to Z)</option>
+                    {role === 'admin' && <option value="class">Class, then name</option>}
+                    <option value="attention">Needs attention first</option>
+                    <option value="best">Most progressed first</option>
+                  </select>
+                </div>
+                <div style={{ minWidth: 150 }}>
+                  <label className="form-label">Find student</label>
+                  <input className="form-input" placeholder="Type a name..." value={search}
+                    onChange={e => setSearch(e.target.value)} />
+                </div>
+                <label style={{ fontSize: 12, color: '#4A5568', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', paddingBottom: 10 }}>
+                  <input type="checkbox" checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)} />
+                  Hide activities nobody has been logged on
+                </label>
+                {orientation === 'cols' && (
+                  <div style={{ display: 'flex', gap: 8, paddingBottom: 4 }}>
+                    <button className="btn-ghost" style={{ padding: '5px 12px', fontSize: 12 }} onClick={collapseAllCategories}>Collapse categories</button>
+                    <button className="btn-ghost" style={{ padding: '5px 12px', fontSize: 12 }} onClick={() => setCollapsed(new Set())}>Expand all</button>
+                  </div>
+                )}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 16, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-              <label style={{ fontSize: 12, color: '#4A5568', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                <input type="checkbox" checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)} />
-                Hide activities nobody has been logged on
-              </label>
-              {orientation === 'cols' && (
-                <>
-                  <button className="btn-ghost" style={{ padding: '4px 12px', fontSize: 12 }} onClick={collapseAllCategories}>Collapse categories</button>
-                  <button className="btn-ghost" style={{ padding: '4px 12px', fontSize: 12 }} onClick={() => setCollapsed(new Set())}>Expand all</button>
-                </>
-              )}
-              <div style={{ marginLeft: 'auto', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                {['M', 'A', 'R', 'P'].map(l => (
-                  <span key={l} style={{ fontSize: 11, color: '#718096', display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <LevelBox level={l} size={16} /> {LEVEL_FULL[l]}
-                  </span>
-                ))}
-                <span style={{ fontSize: 11, color: '#A0AEC0' }}>Blank = not logged</span>
-              </div>
-            </div>
-          </div>
+          )}
 
           {/* Matrix */}
-          <div className="glass" style={{ borderRadius: 16, overflow: 'hidden' }}>
-            <div style={{ overflow: 'auto', maxHeight: 'calc(100vh - 400px)', minHeight: 280, background: 'white' }}>
+          <div className="glass" style={{ borderRadius: 16, overflow: 'hidden', flex: 1, minHeight: 360, display: 'flex', flexDirection: 'column' }}>
+            <div className="ck-scroll" style={{ overflow: 'auto', flex: 1, minHeight: 0, background: 'white' }}>
               {busy ? <Spinner center /> :
                 curriculum.length === 0 ? (
                   <EmptyState icon="📚" message={`No curriculum set up for ${grade} yet.`} />
@@ -922,8 +995,18 @@ export default function ChecklistPage({ role }) {
                 ) : orientation === 'cols' ? renderColsMatrix() : renderRowsMatrix()}
             </div>
           </div>
-          <div style={{ fontSize: 11, color: '#A0AEC0', marginTop: 8 }}>
-            {visibleStudents.length} students · {visibleActs.length} activities · click a student, subject, category or activity name for details
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginTop: 8, flexShrink: 0 }}>
+            <div style={{ fontSize: 11, color: '#A0AEC0' }}>
+              {visibleStudents.length} students · {visibleActs.length} activities · click a name, subject, category or activity for details
+            </div>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              {['M', 'A', 'R', 'P'].map(l => (
+                <span key={l} style={{ fontSize: 11, color: '#718096', display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <LevelBox level={l} size={16} /> {LEVEL_FULL[l]}
+                </span>
+              ))}
+              <span style={{ fontSize: 11, color: '#A0AEC0' }}>Blank = not logged</span>
+            </div>
           </div>
         </>
       )}
@@ -932,9 +1015,9 @@ export default function ChecklistPage({ role }) {
       {detail && (
         <>
           <div onClick={() => setDetail(null)}
-            style={{ position: 'fixed', inset: 0, background: 'rgba(45,55,72,.18)', zIndex: 55 }} />
+            style={{ position: 'fixed', inset: 0, background: 'rgba(45,55,72,.18)', zIndex: 210 }} />
           <div style={{
-            position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(460px, 100vw)', zIndex: 60,
+            position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(460px, 100vw)', zIndex: 220,
             background: 'rgba(255,255,255,.98)', boxShadow: '-8px 0 32px rgba(45,55,72,.18)',
             display: 'flex', flexDirection: 'column',
           }}>
